@@ -1,0 +1,59 @@
+services:
+  - type: web
+    name: menya
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 20
+      - key: NODE_ENV
+        value: production
+      - key: BOT_NAME
+        value: MENYA
+      - key: BOT_PREFIX
+        value: .
+      - key: DATABASE_TYPE
+        value: postgres
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_SSL
+        value: "true"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: SESSION_ENCRYPTION_KEY
+        sync: false
+      - key: WORKER_POLL_MS
+        value: 3000
+      - key: MAX_CONNECTED_ACCOUNTS
+        value: 5
+      - key: AUTO_VIEW_STATUS
+        value: "false"
+      - key: SUBSCRIPTION_PRICE_KES
+        value: 50
+      - key: SUBSCRIPTION_DAYS
+        value: 7
+      - key: MPESA_ENV
+        value: sandbox
+      - key: MPESA_CONSUMER_KEY
+        sync: false
+      - key: MPESA_CONSUMER_SECRET
+        sync: false
+      - key: MPESA_SHORTCODE
+        sync: false
+      - key: MPESA_PASSKEY
+        sync: false
+      - key: MPESA_TRANSACTION_TYPE
+        value: CustomerPayBillOnline
+      - key: MPESA_CALLBACK_URL
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ADMIN_PHONE
+        sync: false
+      - key: OWNER_NUMBER
+        sync: false

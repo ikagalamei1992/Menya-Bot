@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MENYA — WhatsApp Automation</title>
+<style>
+:root{color-scheme:dark;--bg:#07110d;--panel:#102019;--green:#21c77a;--muted:#a8b8af}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at top,#173b2a,#07110d 55%);font:16px system-ui;color:#effaf3;min-height:100vh}
+main{max-width:900px;margin:auto;padding:42px 20px}.brand{text-align:center;margin-bottom:32px}.mark{width:76px;height:76px;border-radius:24px;background:linear-gradient(135deg,#20d17e,#087544);display:grid;place-items:center;font-size:42px;font-weight:900;margin:0 auto 14px;color:#052414;box-shadow:0 12px 40px #0c8d5240}
+h1{letter-spacing:5px;margin:0;font-size:38px}.sub{color:var(--muted);margin-top:8px}.card{background:#102019eF;border:1px solid #28533d;border-radius:18px;padding:24px;margin:18px 0;box-shadow:0 16px 45px #0003}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px}h2{margin-top:0}label{display:block;color:var(--muted);font-size:14px;margin:12px 0 6px}input{width:100%;padding:13px;border:1px solid #355745;border-radius:10px;background:#07140d;color:white;font:inherit}
+button{border:0;border-radius:10px;padding:13px 18px;background:var(--green);color:#052414;font-weight:800;cursor:pointer;margin-top:14px;width:100%}button.secondary{background:#244533;color:#eafff2}
+small,.muted{color:var(--muted)}#notice{white-space:pre-wrap;margin-top:14px;color:#a9ffd0}.hidden{display:none}.qr{max-width:260px;width:100%;background:white;padding:10px;border-radius:12px}
+</style></head>
+<body><main>
+<header class="brand"><div class="mark">M</div><h1>MENYA</h1><div class="sub">WhatsApp automation, made simple.</div></header>
+<section class="card"><h2>Start with MENYA</h2><p class="muted">Create an account, subscribe for KSh 50 per 7 days, then link your own WhatsApp account.</p>
+<div class="grid">
+<form id="register"><h3>Create account</h3><label>Email</label><input name="email" type="email" required><label>Password (10+ characters)</label><input name="password" type="password" minlength="10" required><label>Phone</label><input name="phone" placeholder="07XXXXXXXX" required><button>Create account</button></form>
+<form id="login"><h3>Sign in</h3><label>Email</label><input name="email" type="email" required><label>Password</label><input name="password" type="password" required><button class="secondary">Sign in</button></form>
+</div><div id="notice"></div></section>
+<section id="account" class="card hidden"><h2>Your account</h2><p id="accountInfo" class="muted"></p>
+<div class="grid"><form id="pay"><h3>Weekly subscription</h3><p><strong>KSh 50 / 7 days</strong></p><label>M-Pesa number</label><input name="phone" placeholder="07XXXXXXXX" required><button>Pay with M-Pesa</button><div id="paymentStatus" class="muted" aria-live="polite"></div><button class="secondary" id="paymentRefresh" type="button">Refresh payment status</button></form>
+<form id="connect"><h3>Connect WhatsApp</h3><label>Phone number for pairing code (optional)</label><input name="phone" placeholder="2547XXXXXXXX"><button>Start connection</button></form></div>
+<div id="connection"></div><h3>Status activity</h3><div id="statuses" class="muted">No status activity yet.</div><button class="secondary" id="refresh">Refresh account</button><button class="secondary" id="logout">Sign out</button></section>
+<section id="admin" class="card hidden"><h2>Administrator</h2><div id="adminStats" class="muted">Loading…</div><h3>Customers</h3><div id="adminUsers" class="muted">Loading…</div><h3>Recent payments</h3><div id="adminPayments" class="muted">Loading…</div></section>
+<script src="/app.js" defer></script></main></body></html>
