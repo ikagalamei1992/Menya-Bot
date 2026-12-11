@@ -22,12 +22,18 @@ app.use(helmet({
     }
   }
 }));
+
 app.use(express.json({ limit: "32kb" }));
+
+const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 12, standardHeaders: true, legacyHeaders: false, message: { error: "Too many attempts. Please wait 15 minutes and try again." } });
+
+const paymentLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 5, standardHeaders: true, legacyHeaders: false, message: { error: "Too many payment requests. Please wait and try again." } });
+
+const apiLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 180, standardHeaders: true, legacyHeaders: false, message: { error: "Too many requests. Please wait and try again." } });
+
 app.use("/api", apiLimiter);
 app.use("/api", (_req, res, next) => { res.setHeader("Cache-Control", "no-store"); next(); });
-const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 12, standardHeaders: true, legacyHeaders: false, message: { error: "Too many attempts. Please wait 15 minutes and try again." } });
-const paymentLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 5, standardHeaders: true, legacyHeaders: false, message: { error: "Too many payment requests. Please wait and try again." } });
-const apiLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 180, standardHeaders: true, legacyHeaders: false, message: { error: "Too many requests. Please wait and try again." } });
+
 const asyncRoute = handler => (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
 function requireAdmin(req, res, next) {
   requireAuth(req, res, () => {
