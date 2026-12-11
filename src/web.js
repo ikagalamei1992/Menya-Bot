@@ -1,5 +1,6 @@
 
 require("dotenv").config();
+
 const express = require("express");
 const helmet = require("helmet");
 const rateLimit = require("express-rate-limit");
@@ -12,7 +13,9 @@ const { sign, requireAuth } = require("./web/auth");
 const mpesa = require("./web/mpesa");
 
 const app = express();
+
 app.set("trust proxy", 1);
+
 app.use(helmet({
   crossOriginEmbedderPolicy: false,
   contentSecurityPolicy: {
@@ -63,6 +66,7 @@ const apiLimiter = rateLimit({
 });
 
 app.use("/api", apiLimiter);
+
 app.use("/api", (_req, res, next) => {
   res.setHeader("Cache-Control", "no-store");
   next();
@@ -70,6 +74,29 @@ app.use("/api", (_req, res, next) => {
 
 const asyncRoute = handler => (req, res, next) =>
   Promise.resolve(handler(req, res, next)).catch(next);
+
+// Health endpoint must be registered before static files
+// and the catch-all website route.
+app.get("/health", (_req, res) => {
+  const worker = app.locals.workerHealth;
+
+  const workerOk =
+    !app.locals.requireWorkerHealth ||
+    Boolean(worker?.running && !worker?.lastError);
+
+  res.setHeader("Cache-Control", "no-store");
+
+  res.status(workerOk ? 200 : 503).json({
+    ok: workerOk,
+    service: "MENYA",
+    worker: worker ? {
+      running: worker.running,
+      lastPollAt: worker.lastPollAt,
+      healthy: !worker.lastError
+    } : null,
+    time: new Date().toISOString()
+  });
+});
 
 function requireAdmin(req, res, next) {
   requireAuth(req, res, () => {
@@ -90,25 +117,8 @@ function requireAdmin(req, res, next) {
   });
 }
 
+// Static website files come after the health endpoint.
 app.use(express.static(path.join(__dirname, "..", "public")));
-
-app.get("/health", (_req, res) => {
-  const worker = app.locals.workerHealth;
-  const workerOk =
-    !app.locals.requireWorkerHealth ||
-    Boolean(worker?.running && !worker?.lastError);
-
-  res.status(workerOk ? 200 : 503).json({
-    ok: workerOk,
-    service: "MENYA",
-    worker: worker ? {
-      running: worker.running,
-      lastPollAt: worker.lastPollAt,
-      healthy: !worker.lastError
-    } : null,
-    time: new Date().toISOString()
-  });
-});
 
 app.post("/api/register", authLimiter, asyncRoute(async (req, res) => {
   try {
@@ -125,7 +135,10 @@ app.post("/api/register", authLimiter, asyncRoute(async (req, res) => {
     }
 
     const email = value.email.toLowerCase().trim();
-    const existing = await db("users").where({ email }).first();
+
+    const existing = await db("users")
+      .where({ email })
+      .first();
 
     if (existing) {
       return res.status(409).json({
@@ -134,11 +147,13 @@ app.post("/api/register", authLimiter, asyncRoute(async (req, res) => {
     }
 
     const user = await db.transaction(async trx => {
-      const [created] = await trx("users").insert({
-        email,
-        password_hash: await bcrypt.hash(value.password, 12),
-        phone: value.phone
-      }).returning(["id", "email", "role"]);
+      const [created] = await trx("users")
+        .insert({
+          email,
+          password_hash: await bcrypt.hash(value.password, 12),
+          phone: value.phone
+        })
+        .returning(["id", "email", "role"]);
 
       await trx("subscriptions").insert({
         user_id: created.id,
@@ -157,7 +172,11 @@ app.post("/api/register", authLimiter, asyncRoute(async (req, res) => {
       message: "Account created. Subscribe to unlock WhatsApp connection."
     });
   } catch (e) {
-    res.status(500).json({ error: "Registration failed." });
+    console.error("MENYA registration failed:", e.message);
+
+    res.status(500).json({
+      error: "Registration failed."
+    });
   }
 }));
 
@@ -177,7 +196,10 @@ app.post("/api/login", authLimiter, asyncRoute(async (req, res) => {
     }
 
     const email = validated.value.email.toLowerCase().trim();
-    const user = await db("users").where({ email }).first();
+
+    const user = await db("users")
+      .where({ email })
+      .first();
 
     if (
       !user ||
@@ -198,8 +220,12 @@ app.post("/api/login", authLimiter, asyncRoute(async (req, res) => {
         email: user.email
       }
     });
-  } catch {
-    res.status(500).json({ error: "Login failed." });
+  } catch (err) {
+    console.error("MENYA login failed:", err.message);
+
+    res.status(500).json({
+      error: "Login failed."
+    });
   }
 }));
 
@@ -229,19 +255,21 @@ app.post(
       const phone = mpesa.normalizePhone(req.body?.phone);
       const result = await mpesa.initiate(phone, amount);
 
-      const [payment] = await db("payments").insert({
-        user_id: req.user.sub,
-        checkout_request_id: result.CheckoutRequestID,
-        merchant_request_id: result.MerchantRequestID,
-        phone: result.phone,
-        amount,
-        status: "pending"
-      }).returning([
-        "id",
-        "checkout_request_id",
-        "status",
-        "amount"
-      ]);
+      const [payment] = await db("payments")
+        .insert({
+          user_id: req.user.sub,
+          checkout_request_id: result.CheckoutRequestID,
+          merchant_request_id: result.MerchantRequestID,
+          phone: result.phone,
+          amount,
+          status: "pending"
+        })
+        .returning([
+          "id",
+          "checkout_request_id",
+          "status",
+          "amount"
+        ]);
 
       res.status(202).json({
         message: "STK Push sent. Complete the prompt on your phone.",
@@ -257,242 +285,379 @@ app.post(
   })
 );
 
-app.post("/api/payments/mpesa/callback", asyncRoute(async (req, res) => {
-  // Acknowledge Safaricom quickly. The worker performs STK Query verification
-  // asynchronously before any subscription is activated.
-  const callback = req.body?.Body?.stkCallback;
+app.post(
+  "/api/payments/mpesa/callback",
+  asyncRoute(async (req, res) => {
+    // Acknowledge Safaricom quickly. The worker performs STK Query
+    // verification asynchronously before activating subscriptions.
+    const callback = req.body?.Body?.stkCallback;
 
-  if (!callback?.CheckoutRequestID) {
+    if (!callback?.CheckoutRequestID) {
+      return res.json({
+        ResultCode: 0,
+        ResultDesc: "Accepted"
+      });
+    }
+
+    try {
+      const payment = await db("payments")
+        .where({
+          checkout_request_id: callback.CheckoutRequestID
+        })
+        .first();
+
+      if (!payment || payment.status !== "pending") {
+        return res.json({
+          ResultCode: 0,
+          ResultDesc: "Accepted"
+        });
+      }
+
+      if (Number(callback.ResultCode) !== 0) {
+        await db("payments")
+          .where({
+            id: payment.id,
+            status: "pending"
+          })
+          .update({
+            status: "failed",
+            callback_json: JSON.stringify(req.body)
+          });
+
+        return res.json({
+          ResultCode: 0,
+          ResultDesc: "Accepted"
+        });
+      }
+
+      const items = callback.CallbackMetadata?.Item || [];
+
+      const meta = Object.fromEntries(
+        items.map(item => [item.Name, item.Value])
+      );
+
+      const paidAmount = Number(meta.Amount);
+      const receipt = String(meta.MpesaReceiptNumber || "");
+
+      const callbackPhone = meta.PhoneNumber
+        ? String(meta.PhoneNumber)
+        : "";
+
+      if (
+        paidAmount !== Number(payment.amount) ||
+        !receipt ||
+        callbackPhone !== String(payment.phone)
+      ) {
+        await db("payments")
+          .where({
+            id: payment.id,
+            status: "pending"
+          })
+          .update({
+            status: "review",
+            callback_json: JSON.stringify(req.body)
+          });
+
+        return res.json({
+          ResultCode: 0,
+          ResultDesc: "Accepted"
+        });
+      }
+
+      await db("payments")
+        .where({
+          id: payment.id,
+          status: "pending"
+        })
+        .update({
+          callback_json: JSON.stringify(req.body)
+        });
+    } catch (err) {
+      console.error(
+        "M-Pesa callback storage failed:",
+        err.message
+      );
+    }
+
     return res.json({
       ResultCode: 0,
       ResultDesc: "Accepted"
     });
-  }
+  })
+);
 
-  try {
+app.get(
+  "/api/payments/latest",
+  requireAuth,
+  asyncRoute(async (req, res) => {
     const payment = await db("payments")
-      .where({ checkout_request_id: callback.CheckoutRequestID })
+      .where({ user_id: req.user.sub })
+      .orderBy("id", "desc")
       .first();
 
-    if (!payment || payment.status !== "pending") {
-      return res.json({
-        ResultCode: 0,
-        ResultDesc: "Accepted"
-      });
+    if (!payment) {
+      return res.json({ payment: null });
     }
 
-    if (Number(callback.ResultCode) !== 0) {
-      await db("payments")
-        .where({ id: payment.id, status: "pending" })
-        .update({
-          status: "failed",
-          callback_json: JSON.stringify(req.body)
-        });
-
-      return res.json({
-        ResultCode: 0,
-        ResultDesc: "Accepted"
-      });
-    }
-
-    const items = callback.CallbackMetadata?.Item || [];
-    const meta = Object.fromEntries(
-      items.map(item => [item.Name, item.Value])
-    );
-
-    const paidAmount = Number(meta.Amount);
-    const receipt = String(meta.MpesaReceiptNumber || "");
-    const callbackPhone = meta.PhoneNumber
-      ? String(meta.PhoneNumber)
-      : "";
-
-    if (
-      paidAmount !== Number(payment.amount) ||
-      !receipt ||
-      callbackPhone !== String(payment.phone)
-    ) {
-      await db("payments")
-        .where({ id: payment.id, status: "pending" })
-        .update({
-          status: "review",
-          callback_json: JSON.stringify(req.body)
-        });
-
-      return res.json({
-        ResultCode: 0,
-        ResultDesc: "Accepted"
-      });
-    }
-
-    await db("payments")
-      .where({ id: payment.id, status: "pending" })
-      .update({
-        callback_json: JSON.stringify(req.body)
-      });
-  } catch (err) {
-    console.error(
-      "M-Pesa callback storage failed:",
-      err.message
-    );
-  }
-
-  return res.json({
-    ResultCode: 0,
-    ResultDesc: "Accepted"
-  });
-}));
-
-app.get("/api/payments/latest", requireAuth, asyncRoute(async (req, res) => {
-  const payment = await db("payments")
-    .where({ user_id: req.user.sub })
-    .orderBy("id", "desc")
-    .first();
-
-  if (!payment) {
-    return res.json({ payment: null });
-  }
-
-  res.json({
-    payment: {
-      id: payment.id,
-      amount: payment.amount,
-      status: payment.status,
-      receipt: payment.mpesa_receipt,
-      createdAt: payment.created_at
-    }
-  });
-}));
-
-app.get("/api/statuses", requireAuth, asyncRoute(async (req, res) => {
-  const rows = await db("status_events")
-    .where({ user_id: req.user.sub })
-    .orderBy("id", "desc")
-    .limit(50);
-
-  res.json({
-    statuses: rows.map(row => ({
-      contact: row.participant_jid,
-      type: row.message_type,
-      timestamp: row.status_timestamp,
-      viewed: Boolean(row.viewed_at)
-    }))
-  });
-}));
-
-app.get("/api/me", requireAuth, asyncRoute(async (req, res) => {
-  const [user, subscription, account] = await Promise.all([
-    db("users")
-      .where({ id: req.user.sub })
-      .select("email", "role")
-      .first(),
-
-    db("subscriptions")
-      .where({ user_id: req.user.sub })
-      .first(),
-
-    db("whatsapp_accounts")
-      .where({ user_id: req.user.sub })
-      .first()
-  ]);
-
-  if (!user) {
-    return res.status(401).json({
-      error: "Please sign in again."
+    res.json({
+      payment: {
+        id: payment.id,
+        amount: payment.amount,
+        status: payment.status,
+        receipt: payment.mpesa_receipt,
+        createdAt: payment.created_at
+      }
     });
-  }
+  })
+);
 
-  res.json({
-    email: user.email,
-    role: user.role,
+app.get(
+  "/api/statuses",
+  requireAuth,
+  asyncRoute(async (req, res) => {
+    const rows = await db("status_events")
+      .where({ user_id: req.user.sub })
+      .orderBy("id", "desc")
+      .limit(50);
 
-    subscription: user.role === "admin"
-      ? {
-          status: "active",
-          expiresAt: null,
-          free: true
-        }
-      : subscription
-        ? {
-            status: subscription.status,
-            expiresAt: subscription.expires_at,
-            free: false
-          }
-        : null,
+    res.json({
+      statuses: rows.map(row => ({
+        contact: row.participant_jid,
+        type: row.message_type,
+        timestamp: row.status_timestamp,
+        viewed: Boolean(row.viewed_at)
+      }))
+    });
+  })
+);
 
-    whatsapp: account ? {
-      status: account.status,
-      jid: account.jid
-    } : null
-  });
-}));
+app.get(
+  "/api/me",
+  requireAuth,
+  asyncRoute(async (req, res) => {
+    const [user, subscription, account] = await Promise.all([
+      db("users")
+        .where({ id: req.user.sub })
+        .select("email", "role")
+        .first(),
 
-app.post("/api/connect", requireAuth, asyncRoute(async (req, res) => {
-  let phone = null;
+      db("subscriptions")
+        .where({ user_id: req.user.sub })
+        .first(),
 
-  if (req.body?.phone) {
-    try {
-      phone = mpesa.normalizePhone(req.body.phone);
-    } catch (err) {
-      return res.status(400).json({
-        error: err.message
+      db("whatsapp_accounts")
+        .where({ user_id: req.user.sub })
+        .first()
+    ]);
+
+    if (!user) {
+      return res.status(401).json({
+        error: "Please sign in again."
       });
     }
-  }
 
-  try {
-    const request = await db.transaction(async trx => {
-      // Lock the owning customer row so simultaneous requests from this account serialize on PostgreSQL.
-      const customer = await trx("users")
-        .where({ id: req.user.sub })
-        .forUpdate()
-        .first();
+    res.json({
+      email: user.email,
+      role: user.role,
 
-      if (!customer) {
-        throw Object.assign(
-          new Error("Customer account not found."),
-          { status: 404 }
-        );
+      subscription: user.role === "admin"
+        ? {
+            status: "active",
+            expiresAt: null,
+            free: true
+          }
+        : subscription
+          ? {
+              status: subscription.status,
+              expiresAt: subscription.expires_at,
+              free: false
+            }
+          : null,
+
+      whatsapp: account ? {
+        status: account.status,
+        jid: account.jid
+      } : null
+    });
+  })
+);
+
+app.post(
+  "/api/connect",
+  requireAuth,
+  asyncRoute(async (req, res) => {
+    let phone = null;
+
+    if (req.body?.phone) {
+      try {
+        phone = mpesa.normalizePhone(req.body.phone);
+      } catch (err) {
+        return res.status(400).json({
+          error: err.message
+        });
       }
+    }
 
-      const sub = await trx("subscriptions")
+    try {
+      const request = await db.transaction(async trx => {
+        // Lock the customer row so simultaneous requests serialize.
+        const customer = await trx("users")
+          .where({ id: req.user.sub })
+          .forUpdate()
+          .first();
+
+        if (!customer) {
+          throw Object.assign(
+            new Error("Customer account not found."),
+            { status: 404 }
+          );
+        }
+
+        const sub = await trx("subscriptions")
+          .where({ user_id: req.user.sub })
+          .first();
+
+        // Administrators have permanent free access.
+        // Customers need an active, unexpired subscription.
+        if (
+          customer.role !== "admin" &&
+          (
+            !sub ||
+            sub.status !== "active" ||
+            !sub.expires_at ||
+            new Date(sub.expires_at) <= new Date()
+          )
+        ) {
+          throw Object.assign(
+            new Error("An active KSh 50 weekly subscription is required."),
+            { status: 402 }
+          );
+        }
+
+        const active = await trx("whatsapp_accounts")
+          .where({ user_id: req.user.sub })
+          .whereIn("status", [
+            "connected",
+            "connecting",
+            "reconnecting",
+            "disconnect_requested"
+          ])
+          .first();
+
+        if (active) {
+          throw Object.assign(
+            new Error("A WhatsApp account is already connected or connecting."),
+            { status: 409 }
+          );
+        }
+
+        const pending = await trx("connection_requests")
+          .where({ user_id: req.user.sub })
+          .whereIn("status", [
+            "queued",
+            "connecting",
+            "awaiting_scan",
+            "awaiting_pairing"
+          ])
+          .first();
+
+        if (pending) {
+          throw Object.assign(
+            new Error("A connection request is already in progress. Refresh your dashboard."),
+            { status: 409 }
+          );
+        }
+
+        const [created] = await trx("connection_requests")
+          .insert({
+            user_id: req.user.sub,
+            phone,
+            status: "queued"
+          })
+          .returning(["id", "status"]);
+
+        return created;
+      });
+
+      res.status(202).json({
+        requestId: request.id,
+        status: request.status,
+        message: "Connection request queued. Pairing details will appear in your dashboard."
+      });
+    } catch (err) {
+      res.status(err.status || 500).json({
+        error: err.status
+          ? err.message
+          : "Unable to create a WhatsApp connection request."
+      });
+    }
+  })
+);
+
+app.get(
+  "/api/connect/latest",
+  requireAuth,
+  asyncRoute(async (req, res) => {
+    const item = await db("connection_requests")
+      .where({ user_id: req.user.sub })
+      .orderBy("id", "desc")
+      .first();
+
+    if (!item) {
+      return res.json({ request: null });
+    }
+
+    res.json({
+      request: {
+        id: item.id,
+        status: item.status,
+        qr: item.qr_data,
+        pairingCode: item.pairing_code,
+        error: item.error
+      }
+    });
+  })
+);
+
+app.get(
+  "/api/connect/:id",
+  requireAuth,
+  asyncRoute(async (req, res) => {
+    const item = await db("connection_requests")
+      .where({
+        id: req.params.id,
+        user_id: req.user.sub
+      })
+      .first();
+
+    if (!item) {
+      return res.status(404).json({
+        error: "Connection request not found."
+      });
+    }
+
+    res.json({
+      status: item.status,
+      qr: item.qr_data,
+      pairingCode: item.pairing_code,
+      error: item.error
+    });
+  })
+);
+
+app.post(
+  "/api/disconnect",
+  requireAuth,
+  asyncRoute(async (req, res) => {
+    await db.transaction(async trx => {
+      await trx("whatsapp_accounts")
         .where({ user_id: req.user.sub })
-        .first();
+        .update({
+          status: "disconnect_requested",
+          updated_at: new Date()
+        });
 
-      // Administrators have permanent free access.
-      // Ordinary customers must have an active, unexpired subscription.
-      if (
-        customer.role !== "admin" &&
-        (
-          !sub ||
-          sub.status !== "active" ||
-          !sub.expires_at ||
-          new Date(sub.expires_at) <= new Date()
-        )
-      ) {
-        throw Object.assign(
-          new Error("An active KSh 50 weekly subscription is required."),
-          { status: 402 }
-        );
-      }
-
-      const active = await trx("whatsapp_accounts")
-        .where({ user_id: req.user.sub })
-        .whereIn("status", [
-          "connected",
-          "connecting",
-          "reconnecting",
-          "disconnect_requested"
-        ])
-        .first();
-
-      if (active) {
-        throw Object.assign(
-          new Error("A WhatsApp account is already connected or connecting."),
-          { status: 409 }
-        );
-      }
-
-      const pending = await trx("connection_requests")
+      await trx("connection_requests")
         .where({ user_id: req.user.sub })
         .whereIn("status", [
           "queued",
@@ -500,194 +665,115 @@ app.post("/api/connect", requireAuth, asyncRoute(async (req, res) => {
           "awaiting_scan",
           "awaiting_pairing"
         ])
-        .first();
-
-      if (pending) {
-        throw Object.assign(
-          new Error("A connection request is already in progress. Refresh your dashboard."),
-          { status: 409 }
-        );
-      }
-
-      const [created] = await trx("connection_requests")
-        .insert({
-          user_id: req.user.sub,
-          phone,
-          status: "queued"
-        })
-        .returning(["id", "status"]);
-
-      return created;
+        .update({
+          status: "disconnect_requested",
+          qr_data: null,
+          pairing_code: null,
+          error: "Connection cancelled by customer.",
+          updated_at: new Date()
+        });
     });
 
-    res.status(202).json({
-      requestId: request.id,
-      status: request.status,
-      message: "Connection request queued. Pairing details will appear in your dashboard."
+    res.json({
+      message: "Disconnect request submitted."
     });
-  } catch (err) {
-    res.status(err.status || 500).json({
-      error: err.status
-        ? err.message
-        : "Unable to create a WhatsApp connection request."
+  })
+);
+
+app.get(
+  "/api/admin/overview",
+  requireAdmin,
+  asyncRoute(async (_req, res) => {
+    const [
+      users,
+      activeSubs,
+      paidPayments,
+      pendingPayments,
+      accounts
+    ] = await Promise.all([
+      db("users")
+        .count({ total: "*" })
+        .first(),
+
+      db("subscriptions")
+        .where("status", "active")
+        .where("expires_at", ">", new Date())
+        .count({ total: "*" })
+        .first(),
+
+      db("payments")
+        .where({ status: "paid" })
+        .sum({ total: "amount" })
+        .first(),
+
+      db("payments")
+        .where({ status: "pending" })
+        .count({ total: "*" })
+        .first(),
+
+      db("whatsapp_accounts")
+        .where({ status: "connected" })
+        .count({ total: "*" })
+        .first()
+    ]);
+
+    res.json({
+      users: Number(users.total),
+      activeSubscriptions: Number(activeSubs.total),
+      paidKes: Number(paidPayments.total || 0),
+      pendingPayments: Number(pendingPayments.total),
+      connectedAccounts: Number(accounts.total)
     });
-  }
-}));
+  })
+);
 
-app.get("/api/connect/latest", requireAuth, asyncRoute(async (req, res) => {
-  const item = await db("connection_requests")
-    .where({ user_id: req.user.sub })
-    .orderBy("id", "desc")
-    .first();
+app.get(
+  "/api/admin/users",
+  requireAdmin,
+  asyncRoute(async (_req, res) => {
+    const rows = await db("users as u")
+      .leftJoin("subscriptions as s", "s.user_id", "u.id")
+      .leftJoin("whatsapp_accounts as w", "w.user_id", "u.id")
+      .select(
+        "u.id",
+        "u.email",
+        "u.phone",
+        "u.role",
+        "u.created_at",
+        "s.status as subscription_status",
+        "s.expires_at",
+        "w.status as whatsapp_status",
+        "w.jid"
+      )
+      .orderBy("u.id", "desc")
+      .limit(200);
 
-  if (!item) {
-    return res.json({ request: null });
-  }
+    res.json({ users: rows });
+  })
+);
 
-  res.json({
-    request: {
-      id: item.id,
-      status: item.status,
-      qr: item.qr_data,
-      pairingCode: item.pairing_code,
-      error: item.error
-    }
-  });
-}));
+app.get(
+  "/api/admin/payments",
+  requireAdmin,
+  asyncRoute(async (_req, res) => {
+    const rows = await db("payments as p")
+      .leftJoin("users as u", "u.id", "p.user_id")
+      .select(
+        "p.id",
+        "u.email",
+        "p.phone",
+        "p.amount",
+        "p.status",
+        "p.mpesa_receipt",
+        "p.created_at",
+        "p.paid_at"
+      )
+      .orderBy("p.id", "desc")
+      .limit(200);
 
-app.get("/api/connect/:id", requireAuth, asyncRoute(async (req, res) => {
-  const item = await db("connection_requests")
-    .where({
-      id: req.params.id,
-      user_id: req.user.sub
-    })
-    .first();
-
-  if (!item) {
-    return res.status(404).json({
-      error: "Connection request not found."
-    });
-  }
-
-  res.json({
-    status: item.status,
-    qr: item.qr_data,
-    pairingCode: item.pairing_code,
-    error: item.error
-  });
-}));
-
-app.post("/api/disconnect", requireAuth, asyncRoute(async (req, res) => {
-  await db.transaction(async trx => {
-    await trx("whatsapp_accounts")
-      .where({ user_id: req.user.sub })
-      .update({
-        status: "disconnect_requested",
-        updated_at: new Date()
-      });
-
-    await trx("connection_requests")
-      .where({ user_id: req.user.sub })
-      .whereIn("status", [
-        "queued",
-        "connecting",
-        "awaiting_scan",
-        "awaiting_pairing"
-      ])
-      .update({
-        status: "disconnect_requested",
-        qr_data: null,
-        pairing_code: null,
-        error: "Connection cancelled by customer.",
-        updated_at: new Date()
-      });
-  });
-
-  res.json({
-    message: "Disconnect request submitted."
-  });
-}));
-
-app.get("/api/admin/overview", requireAdmin, asyncRoute(async (_req, res) => {
-  const [
-    users,
-    activeSubs,
-    paidPayments,
-    pendingPayments,
-    accounts
-  ] = await Promise.all([
-    db("users").count({ total: "*" }).first(),
-
-    db("subscriptions")
-      .where("status", "active")
-      .where("expires_at", ">", new Date())
-      .count({ total: "*" })
-      .first(),
-
-    db("payments")
-      .where({ status: "paid" })
-      .sum({ total: "amount" })
-      .first(),
-
-    db("payments")
-      .where({ status: "pending" })
-      .count({ total: "*" })
-      .first(),
-
-    db("whatsapp_accounts")
-      .where({ status: "connected" })
-      .count({ total: "*" })
-      .first()
-  ]);
-
-  res.json({
-    users: Number(users.total),
-    activeSubscriptions: Number(activeSubs.total),
-    paidKes: Number(paidPayments.total || 0),
-    pendingPayments: Number(pendingPayments.total),
-    connectedAccounts: Number(accounts.total)
-  });
-}));
-
-app.get("/api/admin/users", requireAdmin, asyncRoute(async (_req, res) => {
-  const rows = await db("users as u")
-    .leftJoin("subscriptions as s", "s.user_id", "u.id")
-    .leftJoin("whatsapp_accounts as w", "w.user_id", "u.id")
-    .select(
-      "u.id",
-      "u.email",
-      "u.phone",
-      "u.role",
-      "u.created_at",
-      "s.status as subscription_status",
-      "s.expires_at",
-      "w.status as whatsapp_status",
-      "w.jid"
-    )
-    .orderBy("u.id", "desc")
-    .limit(200);
-
-  res.json({ users: rows });
-}));
-
-app.get("/api/admin/payments", requireAdmin, asyncRoute(async (_req, res) => {
-  const rows = await db("payments as p")
-    .leftJoin("users as u", "u.id", "p.user_id")
-    .select(
-      "p.id",
-      "u.email",
-      "p.phone",
-      "p.amount",
-      "p.status",
-      "p.mpesa_receipt",
-      "p.created_at",
-      "p.paid_at"
-    )
-    .orderBy("p.id", "desc")
-    .limit(200);
-
-  res.json({ payments: rows });
-}));
+    res.json({ payments: rows });
+  })
+);
 
 app.post(
   "/api/admin/users/:id/disconnect",
@@ -734,10 +820,14 @@ app.post(
   })
 );
 
-app.get("*", (_req, res) =>
-  res.sendFile(path.join(__dirname, "..", "public", "index.html"))
-);
+// Website fallback must always be last.
+app.get("*", (_req, res) => {
+  res.sendFile(
+    path.join(__dirname, "..", "public", "index.html")
+  );
+});
 
+// Central error handler.
 app.use((err, _req, res, _next) => {
   console.error("MENYA request failed:", err.message);
 
@@ -792,8 +882,8 @@ async function startWeb({ migrate = true } = {}) {
           process.env.ADMIN_PASSWORD,
           existingAdmin.password_hash
         )
-        ? existingAdmin.password_hash
-        : await bcrypt.hash(process.env.ADMIN_PASSWORD, 12);
+          ? existingAdmin.password_hash
+          : await bcrypt.hash(process.env.ADMIN_PASSWORD, 12);
 
       if (existingAdmin) {
         await trx("users")
@@ -818,7 +908,10 @@ async function startWeb({ migrate = true } = {}) {
         const [admin] = await trx("users")
           .insert({
             email,
-            password_hash: passwordHash,
+            password_hash: await bcrypt.hash(
+              process.env.ADMIN_PASSWORD,
+              12
+            ),
             phone: process.env.ADMIN_PHONE || null,
             role: "admin"
           })
@@ -855,9 +948,12 @@ async function stopWeb() {
   const server = httpServer;
   httpServer = null;
 
-  await new Promise((resolve, reject) =>
-    server.close(err => err ? reject(err) : resolve())
-  );
+  await new Promise((resolve, reject) => {
+    server.close(err => {
+      if (err) return reject(err);
+      resolve();
+    });
+  });
 }
 
 if (require.main === module) {
