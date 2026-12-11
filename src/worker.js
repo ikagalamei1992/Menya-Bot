@@ -20,6 +20,8 @@ let stopping = false;
 let pollPromise = null;
 let lastPaymentReconcile = 0;
 let startPromise = null;
+let stopPromise = null;
+let leaseOwned = false;
 
 const health = {
   running: false,
@@ -72,6 +74,38 @@ async function acquireWorkerLease() {
         updated_at: now
       });
   });
+
+  leaseOwned = true;
+}
+
+async function acquireWorkerLeaseWithRetry() {
+  while (!stopping) {
+    try {
+      await acquireWorkerLease();
+
+      console.log("MENYA worker lease acquired.");
+      return;
+    } catch (err) {
+      if (
+        err.message !==
+        "Another MENYA worker is already active for this database."
+      ) {
+        throw err;
+      }
+
+      console.log(
+        "MENYA worker lease is occupied. Retrying in 5 seconds."
+      );
+    }
+
+    if (!stopping) {
+      await new Promise(resolve => setTimeout(resolve, 5000));
+    }
+  }
+
+  throw new Error(
+    "MENYA worker stopped while waiting for its lease."
+  );
 }
 
 async function renewWorkerLease() {
@@ -95,6 +129,8 @@ async function renewWorkerLease() {
 }
 
 async function releaseWorkerLease() {
+  if (!leaseOwned) return;
+
   await db("worker_leases")
     .where({
       id: 1,
@@ -105,6 +141,8 @@ async function releaseWorkerLease() {
       lease_until: null,
       updated_at: new Date()
     });
+
+  leaseOwned = false;
 }
 
 async function restoreSessions() {
@@ -620,60 +658,92 @@ async function startWorker({ migrate = true } = {}) {
   }
 
   startPromise = (async () => {
-    config.validateRuntime();
+    try {
+      config.validateRuntime();
 
-    if (migrate) {
-      await db.migrate.latest();
-    }
+      if (migrate) {
+        await db.migrate.latest();
+      }
 
-    await acquireWorkerLease();
+      await acquireWorkerLeaseWithRetry();
 
-    leaseTimer = setInterval(() => {
-      renewWorkerLease().catch(err => {
-        health.lastError = err.message;
+      if (stopping) {
+        throw new Error("MENYA worker stopped during startup.");
+      }
 
-        console.error(
-          "MENYA worker lease failed:",
-          err.message
-        );
+      leaseTimer = setInterval(() => {
+        renewWorkerLease().catch(err => {
+          health.lastError = err.message;
 
-        stopWorker().catch(stopError =>
           console.error(
-            "MENYA worker stop after lease loss failed:",
-            stopError.message
+            "MENYA worker lease failed:",
+            err.message
+          );
+
+          stopWorker().catch(stopError =>
+            console.error(
+              "MENYA worker stop after lease loss failed:",
+              stopError.message
+            )
+          );
+        });
+      }, 10_000);
+
+      await restoreSessions();
+
+      if (stopping) {
+        throw new Error("MENYA worker stopped during startup.");
+      }
+
+      await poll();
+
+      if (stopping) {
+        throw new Error("MENYA worker stopped during startup.");
+      }
+
+      timer = setInterval(() => {
+        poll().catch(err => {
+          health.lastError = err.message;
+
+          console.error(
+            "MENYA worker poll failed:",
+            err.message
+          );
+        });
+      }, config.workerPollMs);
+
+      health.running = true;
+      health.lastError = null;
+
+      console.log("MENYA worker started.");
+
+      return health;
+    } catch (err) {
+      if (timer) clearInterval(timer);
+      if (leaseTimer) clearInterval(leaseTimer);
+
+      timer = null;
+      leaseTimer = null;
+
+      await stopAllSessions().catch(cleanupError =>
+        console.error(
+          "MENYA startup session cleanup failed:",
+          cleanupError.message
+        )
+      );
+
+      if (leaseOwned) {
+        await releaseWorkerLease().catch(releaseError =>
+          console.error(
+            "MENYA startup lease cleanup failed:",
+            releaseError.message
           )
         );
-      });
-    }, 10_000);
+      }
 
-    await restoreSessions();
-
-    if (stopping) {
-      throw new Error("MENYA worker stopped during startup.");
+      health.running = false;
+      throw err;
     }
-
-    await poll();
-
-    if (stopping) {
-      throw new Error("MENYA worker stopped during startup.");
-    }
-
-    timer = setInterval(() => {
-      poll().catch(err => {
-        health.lastError = err.message;
-
-        console.error(
-          "MENYA worker poll failed:",
-          err.message
-        );
-      });
-    }, config.workerPollMs);
-
-    health.running = true;
-
-    console.log("MENYA worker started.");
-
-    return health;
   })();
 
   try {
@@ -684,37 +754,44 @@ async function startWorker({ migrate = true } = {}) {
 }
 
 async function stopWorker() {
-  if (stopping) {
-    return;
+  if (stopPromise) {
+    return stopPromise;
   }
 
   stopping = true;
 
-  if (timer) {
-    clearInterval(timer);
-  }
-
-  if (leaseTimer) {
-    clearInterval(leaseTimer);
-  }
+  if (timer) clearInterval(timer);
+  if (leaseTimer) clearInterval(leaseTimer);
 
   timer = null;
   leaseTimer = null;
 
-  if (pollPromise) {
-    await pollPromise.catch(() => {});
-  }
+  stopPromise = (async () => {
+    if (startPromise) {
+      await startPromise.catch(() => {});
+    }
 
-  await stopAllSessions();
+    if (pollPromise) {
+      await pollPromise.catch(() => {});
+    }
 
-  await releaseWorkerLease().catch(err =>
-    console.error(
-      "MENYA worker lease release failed:",
-      err.message
-    )
-  );
+    await stopAllSessions();
 
-  health.running = false;
+    if (leaseOwned) {
+      await releaseWorkerLease().catch(err =>
+        console.error(
+          "MENYA worker lease release failed:",
+          err.message
+        )
+      );
+    }
+
+    health.running = false;
+
+    console.log("MENYA worker stopped.");
+  })();
+
+  return stopPromise;
 }
 
 if (require.main === module) {
