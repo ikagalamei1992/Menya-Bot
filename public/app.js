@@ -6,6 +6,7 @@ let connectionTimer = null;
 const notice = document.getElementById("notice");
 const paymentStatus = document.getElementById("paymentStatus");
 const disconnectButton = document.getElementById("disconnect");
+const paymentForm = document.getElementById("pay");
 
 function msg(value) {
   notice.textContent = value;
@@ -30,8 +31,17 @@ function clearSession() {
 
   document.getElementById("admin").classList.add("hidden");
   document.getElementById("connection").replaceChildren();
-  document.getElementById("statuses").textContent = "Sign in to view status activity.";
+  document.getElementById("statuses").textContent =
+    "Sign in to view status activity.";
   document.getElementById("accountInfo").textContent = "";
+
+  if (paymentForm) {
+    paymentForm.closest(".card")?.classList.remove("hidden");
+  }
+
+  if (paymentStatus) {
+    paymentStatus.textContent = "";
+  }
 
   showAccount();
 }
@@ -83,14 +93,34 @@ async function refresh() {
 
   try {
     const data = await api("/api/me");
+    const isAdmin = data.role === "admin" || data.subscription?.free === true;
 
-    document.getElementById("accountInfo").textContent =
-      `Subscription: ${data.subscription?.status || "inactive"} | Expires: ${data.subscription?.expiresAt || "—"} | WhatsApp: ${data.whatsapp?.status || "not connected"}`;
+    if (paymentForm) {
+      paymentForm.closest(".card")?.classList.toggle("hidden", isAdmin);
+    }
 
-    document.getElementById("admin").classList.toggle("hidden", data.role !== "admin");
+    if (isAdmin) {
+      document.getElementById("accountInfo").textContent =
+        `Administrator access: FREE | WhatsApp: ${data.whatsapp?.status || "not connected"}`;
+
+      if (paymentStatus) {
+        paymentStatus.textContent =
+          "Administrator account — no subscription payment required.";
+      }
+
+      stopPaymentPolling();
+    } else {
+      document.getElementById("accountInfo").textContent =
+        `Subscription: ${data.subscription?.status || "inactive"} | Expires: ${data.subscription?.expiresAt || "—"} | WhatsApp: ${data.whatsapp?.status || "not connected"}`;
+    }
+
+    document.getElementById("admin").classList.toggle("hidden", !isAdmin);
 
     if (disconnectButton) {
-      const connected = ["connected", "connecting", "reconnecting"].includes(data.whatsapp?.status);
+      const connected = ["connected", "connecting", "reconnecting"].includes(
+        data.whatsapp?.status
+      );
+
       disconnectButton.classList.toggle("hidden", !connected);
     }
 
@@ -103,12 +133,15 @@ async function refresh() {
 
     document.getElementById("statuses").style.whiteSpace = "pre-wrap";
 
-    if (data.role === "admin") {
+    if (isAdmin) {
       await loadAdmin();
     }
 
     await recoverConnection();
-    await refreshPayment();
+
+    if (!isAdmin) {
+      await refreshPayment();
+    }
 
   } catch (error) {
     if (token) msg(error.message);
@@ -221,32 +254,34 @@ for (const id of ["register", "login"]) {
   };
 }
 
-document.getElementById("pay").onsubmit = async event => {
-  event.preventDefault();
+if (paymentForm) {
+  paymentForm.onsubmit = async event => {
+    event.preventDefault();
 
-  const button = event.submitter;
-  if (button) button.disabled = true;
+    const button = event.submitter;
+    if (button) button.disabled = true;
 
-  try {
-    paymentStatus.textContent = "Sending STK Push…";
+    try {
+      paymentStatus.textContent = "Sending STK Push…";
 
-    const data = await api("/api/payments/mpesa/stk", {
-      phone: new FormData(event.target).get("phone")
-    });
+      const data = await api("/api/payments/mpesa/stk", {
+        phone: new FormData(event.target).get("phone")
+      });
 
-    paymentStatus.textContent =
-      data.message || "Payment request sent. Waiting for confirmation.";
+      paymentStatus.textContent =
+        data.message || "Payment request sent. Waiting for confirmation.";
 
-    startPaymentPolling();
+      startPaymentPolling();
 
-  } catch (error) {
-    paymentStatus.textContent =
-      `Payment could not be started: ${error.message}`;
+    } catch (error) {
+      paymentStatus.textContent =
+        `Payment could not be started: ${error.message}`;
 
-  } finally {
-    if (button) button.disabled = false;
-  }
-};
+    } finally {
+      if (button) button.disabled = false;
+    }
+  };
+}
 
 async function refreshPayment() {
   if (!token) return;
@@ -425,7 +460,6 @@ async function recoverConnection() {
     return data.request;
 
   } catch (_) {
-    // Account refresh remains usable if no connection request exists.
     return null;
   }
 }
