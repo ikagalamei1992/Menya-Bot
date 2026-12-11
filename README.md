@@ -1,3 +1,4 @@
+
 # MENYA
 
 MENYA is a multi-customer WhatsApp automation platform with a customer dashboard, Baileys WhatsApp sessions, and a KSh 50 / 7-day Safaricom Daraja subscription.
@@ -21,6 +22,7 @@ Render Free services are for testing and can spin down after 15 minutes without 
 5. Install and validate:
    ```sh
    npm install
+   npm test
    npm run check
    npm run db:migrate
    npm start
@@ -97,13 +99,15 @@ Only one MENYA worker should run for a database at a time. The combined Render s
 
 ## M-Pesa behavior
 
-The server always initiates the configured KSh 50 amount; it does not accept a client-supplied amount. Callback data is correlated to the pending checkout request, and the amount, phone number, and receipt are checked. A successful callback is not sufficient to activate a subscription: the worker also performs Daraja STK Query. Payment state changes and subscription extension are guarded transactionally so duplicate callbacks cannot extend a subscription twice. Mismatches are retained as `review` records for administrator review.
+The server always initiates the configured KSh 50 amount; it does not accept a client-supplied amount. Kenyan phone numbers are validated and normalized before being submitted to Daraja. Callback data is correlated to the pending checkout request, and the amount, phone number, and receipt are checked. A successful callback is not sufficient to activate a subscription: the worker also performs Daraja STK Query. Payment state changes and subscription extension are guarded transactionally so duplicate callbacks cannot extend a subscription twice. Mismatches are retained as `review` records for administrator review.
 
 Daraja's standard STK callback does not provide a cryptographic signature. MENYA uses server-to-server STK Query as an independent verification step. Complete live-payment testing and Safaricom approval are required before production payments.
 
 ## Dashboard and commands
 
-The dashboard retains registration, login, account status, subscription payment, QR/pairing connection, disconnect, status activity, and administrator overview/customer/payment records.
+The dashboard retains registration, login, account status, subscription payment, QR/pairing connection, WhatsApp disconnect, status activity, and administrator overview/customer/payment records.
+
+Authentication uses signed dashboard tokens. Invalid or expired sessions require the customer to sign in again. The dashboard also provides a logout action and handles expired authentication responses by clearing the local session.
 
 General commands: `.menu`, `.ping`, `.alive`, `.help`, `.owner`.
 
@@ -111,9 +115,25 @@ Group commands: `.groupinfo`, `.admins`, `.tagall`, `.hidetag`, `.kick`, `.promo
 
 Group administration commands require the sender to be a group administrator. Member-management actions also require MENYA to be a group administrator. `hidetag` uses WhatsApp mentions metadata without printing member numbers; `tagall` prints visible mentions. Anti-link and anti-spam protections do not target group administrators. Status metadata only is recorded; automatic viewing remains off by default. MENYA does not bypass View Once or download/archive private status media.
 
-## Validation and known limits
+## Validation and automated tests
 
-Run `npm run check` to syntax-check all JavaScript files, including migrations and scripts. Run `npm install` to install the pinned Baileys version and dependencies, then test database migrations on both PostgreSQL and SQLite.
+Run the automated tests:
+
+```sh
+npm test
+```
+
+The test suite uses Node.js's built-in test runner and covers authentication, Bearer token extraction, and Kenyan M-Pesa phone-number validation.
+
+Run the project syntax checks:
+
+```sh
+npm run check
+```
+
+This checks JavaScript files, including migrations and scripts. Run both commands before deployment. A passing test suite does not replace integration testing with the actual database, WhatsApp service, Safaricom Daraja credentials, and Render environment.
+
+Run `npm install` to install the pinned Baileys version and dependencies, then test database migrations on both PostgreSQL and SQLite.
 
 Live WhatsApp QR/pairing, multiple independent customer devices, Daraja STK Push/callback/STK Query, and Render/Neon deployment require external credentials and cannot be certified by a source-only local check. Baileys is an unofficial WhatsApp Web library and may be affected by WhatsApp protocol changes or account restrictions. This project is prepared for controlled initial testing, not certified production readiness.
 
