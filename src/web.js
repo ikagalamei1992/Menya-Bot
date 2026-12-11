@@ -17,35 +17,76 @@ app.use(helmet({
   crossOriginEmbedderPolicy: false,
   contentSecurityPolicy: {
     directives: {
-      defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"],
-      imgSrc: ["'self'", "data:"], connectSrc: ["'self'"], objectSrc: ["'none'"],
-      baseUri: ["'self'"], formAction: ["'self'"], frameAncestors: ["'none'"]
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'"],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      imgSrc: ["'self'", "data:"],
+      connectSrc: ["'self'"],
+      objectSrc: ["'none'"],
+      baseUri: ["'self'"],
+      formAction: ["'self'"],
+      frameAncestors: ["'none'"]
     }
   }
 }));
 
 app.use(express.json({ limit: "32kb" }));
 
-const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 12, standardHeaders: true, legacyHeaders: false, message: { error: "Too many attempts. Please wait 15 minutes and try again." } });
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 12,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: "Too many attempts. Please wait 15 minutes and try again."
+  }
+});
 
-const paymentLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 5, standardHeaders: true, legacyHeaders: false, message: { error: "Too many payment requests. Please wait and try again." } });
+const paymentLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: "Too many payment requests. Please wait and try again."
+  }
+});
 
-const apiLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 180, standardHeaders: true, legacyHeaders: false, message: { error: "Too many requests. Please wait and try again." } });
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 180,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: "Too many requests. Please wait and try again."
+  }
+});
 
 app.use("/api", apiLimiter);
-app.use("/api", (_req, res, next) => { res.setHeader("Cache-Control", "no-store"); next(); });
+app.use("/api", (_req, res, next) => {
+  res.setHeader("Cache-Control", "no-store");
+  next();
+});
 
-const asyncRoute = handler => (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
+const asyncRoute = handler => (req, res, next) =>
+  Promise.resolve(handler(req, res, next)).catch(next);
 
 function requireAdmin(req, res, next) {
   requireAuth(req, res, () => {
-    db("users").where({ id: req.user.sub }).first().then(user => {
-      if (!user || user.role !== "admin") {
-        return res.status(403).json({ error: "Administrator access required." });
-      }
-      req.user.role = user.role;
-      next();
-    }).catch(next);
+    db("users")
+      .where({ id: req.user.sub })
+      .first()
+      .then(user => {
+        if (!user || user.role !== "admin") {
+          return res.status(403).json({
+            error: "Administrator access required."
+          });
+        }
+
+        req.user.role = user.role;
+        next();
+      })
+      .catch(next);
   });
 }
 
@@ -53,7 +94,10 @@ app.use(express.static(path.join(__dirname, "..", "public")));
 
 app.get("/health", (_req, res) => {
   const worker = app.locals.workerHealth;
-  const workerOk = !app.locals.requireWorkerHealth || Boolean(worker?.running && !worker?.lastError);
+  const workerOk =
+    !app.locals.requireWorkerHealth ||
+    Boolean(worker?.running && !worker?.lastError);
+
   res.status(workerOk ? 200 : 503).json({
     ok: workerOk,
     service: "MENYA",
@@ -75,13 +119,18 @@ app.post("/api/register", authLimiter, asyncRoute(async (req, res) => {
     });
 
     const { error, value } = schema.validate(req.body);
-    if (error) return res.status(400).json({ error: error.message });
+
+    if (error) {
+      return res.status(400).json({ error: error.message });
+    }
 
     const email = value.email.toLowerCase().trim();
     const existing = await db("users").where({ email }).first();
 
     if (existing) {
-      return res.status(409).json({ error: "An account with that email already exists." });
+      return res.status(409).json({
+        error: "An account with that email already exists."
+      });
     }
 
     const user = await db.transaction(async trx => {
@@ -101,7 +150,10 @@ app.post("/api/register", authLimiter, asyncRoute(async (req, res) => {
 
     res.status(201).json({
       token: sign(user),
-      user: { id: user.id, email: user.email },
+      user: {
+        id: user.id,
+        email: user.email
+      },
       message: "Account created. Subscribe to unlock WhatsApp connection."
     });
   } catch (e) {
@@ -117,52 +169,93 @@ app.post("/api/login", authLimiter, asyncRoute(async (req, res) => {
     });
 
     const validated = schema.validate(req.body);
+
     if (validated.error) {
-      return res.status(400).json({ error: "Enter a valid email and password." });
+      return res.status(400).json({
+        error: "Enter a valid email and password."
+      });
     }
 
     const email = validated.value.email.toLowerCase().trim();
     const user = await db("users").where({ email }).first();
 
-    if (!user || !(await bcrypt.compare(validated.value.password, user.password_hash))) {
-      return res.status(401).json({ error: "Invalid email or password." });
+    if (
+      !user ||
+      !(await bcrypt.compare(
+        validated.value.password,
+        user.password_hash
+      ))
+    ) {
+      return res.status(401).json({
+        error: "Invalid email or password."
+      });
     }
 
     res.json({
       token: sign(user),
-      user: { id: user.id, email: user.email }
+      user: {
+        id: user.id,
+        email: user.email
+      }
     });
   } catch {
     res.status(500).json({ error: "Login failed." });
   }
 }));
 
-app.post("/api/payments/mpesa/stk", requireAuth, paymentLimiter, asyncRoute(async (req, res) => {
-  try {
-    const amount = config.subscriptionPrice;
-    const phone = mpesa.normalizePhone(req.body?.phone);
-    const result = await mpesa.initiate(phone, amount);
+app.post(
+  "/api/payments/mpesa/stk",
+  requireAuth,
+  paymentLimiter,
+  asyncRoute(async (req, res) => {
+    try {
+      const user = await db("users")
+        .where({ id: req.user.sub })
+        .first();
 
-    const [payment] = await db("payments").insert({
-      user_id: req.user.sub,
-      checkout_request_id: result.CheckoutRequestID,
-      merchant_request_id: result.MerchantRequestID,
-      phone: result.phone,
-      amount,
-      status: "pending"
-    }).returning(["id", "checkout_request_id", "status", "amount"]);
+      if (!user) {
+        return res.status(401).json({
+          error: "Please sign in again."
+        });
+      }
 
-    res.status(202).json({
-      message: "STK Push sent. Complete the prompt on your phone.",
-      payment
-    });
-  } catch (e) {
-    console.error("MENYA STK initiation failed:", e.message);
-    res.status(400).json({
-      error: "Unable to start the M-Pesa payment. Check the number and try again."
-    });
-  }
-}));
+      if (user.role === "admin") {
+        return res.status(200).json({
+          message: "Administrator access is free. No payment is required."
+        });
+      }
+
+      const amount = config.subscriptionPrice;
+      const phone = mpesa.normalizePhone(req.body?.phone);
+      const result = await mpesa.initiate(phone, amount);
+
+      const [payment] = await db("payments").insert({
+        user_id: req.user.sub,
+        checkout_request_id: result.CheckoutRequestID,
+        merchant_request_id: result.MerchantRequestID,
+        phone: result.phone,
+        amount,
+        status: "pending"
+      }).returning([
+        "id",
+        "checkout_request_id",
+        "status",
+        "amount"
+      ]);
+
+      res.status(202).json({
+        message: "STK Push sent. Complete the prompt on your phone.",
+        payment
+      });
+    } catch (e) {
+      console.error("MENYA STK initiation failed:", e.message);
+
+      res.status(400).json({
+        error: "Unable to start the M-Pesa payment. Check the number and try again."
+      });
+    }
+  })
+);
 
 app.post("/api/payments/mpesa/callback", asyncRoute(async (req, res) => {
   // Acknowledge Safaricom quickly. The worker performs STK Query verification
@@ -170,7 +263,10 @@ app.post("/api/payments/mpesa/callback", asyncRoute(async (req, res) => {
   const callback = req.body?.Body?.stkCallback;
 
   if (!callback?.CheckoutRequestID) {
-    return res.json({ ResultCode: 0, ResultDesc: "Accepted" });
+    return res.json({
+      ResultCode: 0,
+      ResultDesc: "Accepted"
+    });
   }
 
   try {
@@ -179,7 +275,10 @@ app.post("/api/payments/mpesa/callback", asyncRoute(async (req, res) => {
       .first();
 
     if (!payment || payment.status !== "pending") {
-      return res.json({ ResultCode: 0, ResultDesc: "Accepted" });
+      return res.json({
+        ResultCode: 0,
+        ResultDesc: "Accepted"
+      });
     }
 
     if (Number(callback.ResultCode) !== 0) {
@@ -190,14 +289,22 @@ app.post("/api/payments/mpesa/callback", asyncRoute(async (req, res) => {
           callback_json: JSON.stringify(req.body)
         });
 
-      return res.json({ ResultCode: 0, ResultDesc: "Accepted" });
+      return res.json({
+        ResultCode: 0,
+        ResultDesc: "Accepted"
+      });
     }
 
     const items = callback.CallbackMetadata?.Item || [];
-    const meta = Object.fromEntries(items.map(item => [item.Name, item.Value]));
+    const meta = Object.fromEntries(
+      items.map(item => [item.Name, item.Value])
+    );
+
     const paidAmount = Number(meta.Amount);
     const receipt = String(meta.MpesaReceiptNumber || "");
-    const callbackPhone = meta.PhoneNumber ? String(meta.PhoneNumber) : "";
+    const callbackPhone = meta.PhoneNumber
+      ? String(meta.PhoneNumber)
+      : "";
 
     if (
       paidAmount !== Number(payment.amount) ||
@@ -211,17 +318,28 @@ app.post("/api/payments/mpesa/callback", asyncRoute(async (req, res) => {
           callback_json: JSON.stringify(req.body)
         });
 
-      return res.json({ ResultCode: 0, ResultDesc: "Accepted" });
+      return res.json({
+        ResultCode: 0,
+        ResultDesc: "Accepted"
+      });
     }
 
     await db("payments")
       .where({ id: payment.id, status: "pending" })
-      .update({ callback_json: JSON.stringify(req.body) });
+      .update({
+        callback_json: JSON.stringify(req.body)
+      });
   } catch (err) {
-    console.error("M-Pesa callback storage failed:", err.message);
+    console.error(
+      "M-Pesa callback storage failed:",
+      err.message
+    );
   }
 
-  return res.json({ ResultCode: 0, ResultDesc: "Accepted" });
+  return res.json({
+    ResultCode: 0,
+    ResultDesc: "Accepted"
+  });
 }));
 
 app.get("/api/payments/latest", requireAuth, asyncRoute(async (req, res) => {
@@ -230,7 +348,9 @@ app.get("/api/payments/latest", requireAuth, asyncRoute(async (req, res) => {
     .orderBy("id", "desc")
     .first();
 
-  if (!payment) return res.json({ payment: null });
+  if (!payment) {
+    return res.json({ payment: null });
+  }
 
   res.json({
     payment: {
@@ -261,22 +381,44 @@ app.get("/api/statuses", requireAuth, asyncRoute(async (req, res) => {
 
 app.get("/api/me", requireAuth, asyncRoute(async (req, res) => {
   const [user, subscription, account] = await Promise.all([
-    db("users").where({ id: req.user.sub }).select("email", "role").first(),
-    db("subscriptions").where({ user_id: req.user.sub }).first(),
-    db("whatsapp_accounts").where({ user_id: req.user.sub }).first()
+    db("users")
+      .where({ id: req.user.sub })
+      .select("email", "role")
+      .first(),
+
+    db("subscriptions")
+      .where({ user_id: req.user.sub })
+      .first(),
+
+    db("whatsapp_accounts")
+      .where({ user_id: req.user.sub })
+      .first()
   ]);
 
   if (!user) {
-    return res.status(401).json({ error: "Please sign in again." });
+    return res.status(401).json({
+      error: "Please sign in again."
+    });
   }
 
   res.json({
     email: user.email,
     role: user.role,
-    subscription: subscription ? {
-      status: subscription.status,
-      expiresAt: subscription.expires_at
-    } : null,
+
+    subscription: user.role === "admin"
+      ? {
+          status: "active",
+          expiresAt: null,
+          free: true
+        }
+      : subscription
+        ? {
+            status: subscription.status,
+            expiresAt: subscription.expires_at,
+            free: false
+          }
+        : null,
+
     whatsapp: account ? {
       status: account.status,
       jid: account.jid
@@ -291,7 +433,9 @@ app.post("/api/connect", requireAuth, asyncRoute(async (req, res) => {
     try {
       phone = mpesa.normalizePhone(req.body.phone);
     } catch (err) {
-      return res.status(400).json({ error: err.message });
+      return res.status(400).json({
+        error: err.message
+      });
     }
   }
 
@@ -304,18 +448,26 @@ app.post("/api/connect", requireAuth, asyncRoute(async (req, res) => {
         .first();
 
       if (!customer) {
-        throw Object.assign(new Error("Customer account not found."), { status: 404 });
+        throw Object.assign(
+          new Error("Customer account not found."),
+          { status: 404 }
+        );
       }
 
       const sub = await trx("subscriptions")
         .where({ user_id: req.user.sub })
         .first();
 
+      // Administrators have permanent free access.
+      // Ordinary customers must have an active, unexpired subscription.
       if (
-        !sub ||
-        sub.status !== "active" ||
-        !sub.expires_at ||
-        new Date(sub.expires_at) <= new Date()
+        customer.role !== "admin" &&
+        (
+          !sub ||
+          sub.status !== "active" ||
+          !sub.expires_at ||
+          new Date(sub.expires_at) <= new Date()
+        )
       ) {
         throw Object.assign(
           new Error("An active KSh 50 weekly subscription is required."),
@@ -325,7 +477,12 @@ app.post("/api/connect", requireAuth, asyncRoute(async (req, res) => {
 
       const active = await trx("whatsapp_accounts")
         .where({ user_id: req.user.sub })
-        .whereIn("status", ["connected", "connecting", "reconnecting", "disconnect_requested"])
+        .whereIn("status", [
+          "connected",
+          "connecting",
+          "reconnecting",
+          "disconnect_requested"
+        ])
         .first();
 
       if (active) {
@@ -337,7 +494,12 @@ app.post("/api/connect", requireAuth, asyncRoute(async (req, res) => {
 
       const pending = await trx("connection_requests")
         .where({ user_id: req.user.sub })
-        .whereIn("status", ["queued", "connecting", "awaiting_scan", "awaiting_pairing"])
+        .whereIn("status", [
+          "queued",
+          "connecting",
+          "awaiting_scan",
+          "awaiting_pairing"
+        ])
         .first();
 
       if (pending) {
@@ -347,11 +509,13 @@ app.post("/api/connect", requireAuth, asyncRoute(async (req, res) => {
         );
       }
 
-      const [created] = await trx("connection_requests").insert({
-        user_id: req.user.sub,
-        phone,
-        status: "queued"
-      }).returning(["id", "status"]);
+      const [created] = await trx("connection_requests")
+        .insert({
+          user_id: req.user.sub,
+          phone,
+          status: "queued"
+        })
+        .returning(["id", "status"]);
 
       return created;
     });
@@ -363,7 +527,9 @@ app.post("/api/connect", requireAuth, asyncRoute(async (req, res) => {
     });
   } catch (err) {
     res.status(err.status || 500).json({
-      error: err.status ? err.message : "Unable to create a WhatsApp connection request."
+      error: err.status
+        ? err.message
+        : "Unable to create a WhatsApp connection request."
     });
   }
 }));
@@ -374,7 +540,9 @@ app.get("/api/connect/latest", requireAuth, asyncRoute(async (req, res) => {
     .orderBy("id", "desc")
     .first();
 
-  if (!item) return res.json({ request: null });
+  if (!item) {
+    return res.json({ request: null });
+  }
 
   res.json({
     request: {
@@ -389,11 +557,16 @@ app.get("/api/connect/latest", requireAuth, asyncRoute(async (req, res) => {
 
 app.get("/api/connect/:id", requireAuth, asyncRoute(async (req, res) => {
   const item = await db("connection_requests")
-    .where({ id: req.params.id, user_id: req.user.sub })
+    .where({
+      id: req.params.id,
+      user_id: req.user.sub
+    })
     .first();
 
   if (!item) {
-    return res.status(404).json({ error: "Connection request not found." });
+    return res.status(404).json({
+      error: "Connection request not found."
+    });
   }
 
   res.json({
@@ -408,11 +581,19 @@ app.post("/api/disconnect", requireAuth, asyncRoute(async (req, res) => {
   await db.transaction(async trx => {
     await trx("whatsapp_accounts")
       .where({ user_id: req.user.sub })
-      .update({ status: "disconnect_requested", updated_at: new Date() });
+      .update({
+        status: "disconnect_requested",
+        updated_at: new Date()
+      });
 
     await trx("connection_requests")
       .where({ user_id: req.user.sub })
-      .whereIn("status", ["queued", "connecting", "awaiting_scan", "awaiting_pairing"])
+      .whereIn("status", [
+        "queued",
+        "connecting",
+        "awaiting_scan",
+        "awaiting_pairing"
+      ])
       .update({
         status: "disconnect_requested",
         qr_data: null,
@@ -422,16 +603,41 @@ app.post("/api/disconnect", requireAuth, asyncRoute(async (req, res) => {
       });
   });
 
-  res.json({ message: "Disconnect request submitted." });
+  res.json({
+    message: "Disconnect request submitted."
+  });
 }));
 
 app.get("/api/admin/overview", requireAdmin, asyncRoute(async (_req, res) => {
-  const [users, activeSubs, paidPayments, pendingPayments, accounts] = await Promise.all([
+  const [
+    users,
+    activeSubs,
+    paidPayments,
+    pendingPayments,
+    accounts
+  ] = await Promise.all([
     db("users").count({ total: "*" }).first(),
-    db("subscriptions").where("status", "active").where("expires_at", ">", new Date()).count({ total: "*" }).first(),
-    db("payments").where({ status: "paid" }).sum({ total: "amount" }).first(),
-    db("payments").where({ status: "pending" }).count({ total: "*" }).first(),
-    db("whatsapp_accounts").where({ status: "connected" }).count({ total: "*" }).first()
+
+    db("subscriptions")
+      .where("status", "active")
+      .where("expires_at", ">", new Date())
+      .count({ total: "*" })
+      .first(),
+
+    db("payments")
+      .where({ status: "paid" })
+      .sum({ total: "amount" })
+      .first(),
+
+    db("payments")
+      .where({ status: "pending" })
+      .count({ total: "*" })
+      .first(),
+
+    db("whatsapp_accounts")
+      .where({ status: "connected" })
+      .count({ total: "*" })
+      .first()
   ]);
 
   res.json({
@@ -448,9 +654,15 @@ app.get("/api/admin/users", requireAdmin, asyncRoute(async (_req, res) => {
     .leftJoin("subscriptions as s", "s.user_id", "u.id")
     .leftJoin("whatsapp_accounts as w", "w.user_id", "u.id")
     .select(
-      "u.id", "u.email", "u.phone", "u.role", "u.created_at",
-      "s.status as subscription_status", "s.expires_at",
-      "w.status as whatsapp_status", "w.jid"
+      "u.id",
+      "u.email",
+      "u.phone",
+      "u.role",
+      "u.created_at",
+      "s.status as subscription_status",
+      "s.expires_at",
+      "w.status as whatsapp_status",
+      "w.jid"
     )
     .orderBy("u.id", "desc")
     .limit(200);
@@ -462,8 +674,14 @@ app.get("/api/admin/payments", requireAdmin, asyncRoute(async (_req, res) => {
   const rows = await db("payments as p")
     .leftJoin("users as u", "u.id", "p.user_id")
     .select(
-      "p.id", "u.email", "p.phone", "p.amount", "p.status",
-      "p.mpesa_receipt", "p.created_at", "p.paid_at"
+      "p.id",
+      "u.email",
+      "p.phone",
+      "p.amount",
+      "p.status",
+      "p.mpesa_receipt",
+      "p.created_at",
+      "p.paid_at"
     )
     .orderBy("p.id", "desc")
     .limit(200);
@@ -471,34 +689,50 @@ app.get("/api/admin/payments", requireAdmin, asyncRoute(async (_req, res) => {
   res.json({ payments: rows });
 }));
 
-app.post("/api/admin/users/:id/disconnect", requireAdmin, asyncRoute(async (req, res) => {
-  const account = await db("whatsapp_accounts")
-    .where({ user_id: req.params.id })
-    .first();
+app.post(
+  "/api/admin/users/:id/disconnect",
+  requireAdmin,
+  asyncRoute(async (req, res) => {
+    const account = await db("whatsapp_accounts")
+      .where({ user_id: req.params.id })
+      .first();
 
-  if (!account) {
-    return res.status(404).json({ error: "WhatsApp account not found." });
-  }
-
-  await db.transaction(async trx => {
-    await trx("whatsapp_accounts")
-      .where({ id: account.id })
-      .update({ status: "disconnect_requested", updated_at: new Date() });
-
-    await trx("connection_requests")
-      .where({ user_id: account.user_id })
-      .whereIn("status", ["queued", "connecting", "awaiting_scan", "awaiting_pairing"])
-      .update({
-        status: "disconnect_requested",
-        qr_data: null,
-        pairing_code: null,
-        error: "Connection cancelled by administrator.",
-        updated_at: new Date()
+    if (!account) {
+      return res.status(404).json({
+        error: "WhatsApp account not found."
       });
-  });
+    }
 
-  res.json({ message: "Disconnect request queued." });
-}));
+    await db.transaction(async trx => {
+      await trx("whatsapp_accounts")
+        .where({ id: account.id })
+        .update({
+          status: "disconnect_requested",
+          updated_at: new Date()
+        });
+
+      await trx("connection_requests")
+        .where({ user_id: account.user_id })
+        .whereIn("status", [
+          "queued",
+          "connecting",
+          "awaiting_scan",
+          "awaiting_pairing"
+        ])
+        .update({
+          status: "disconnect_requested",
+          qr_data: null,
+          pairing_code: null,
+          error: "Connection cancelled by administrator.",
+          updated_at: new Date()
+        });
+    });
+
+    res.json({
+      message: "Disconnect request queued."
+    });
+  })
+);
 
 app.get("*", (_req, res) =>
   res.sendFile(path.join(__dirname, "..", "public", "index.html"))
@@ -506,8 +740,12 @@ app.get("*", (_req, res) =>
 
 app.use((err, _req, res, _next) => {
   console.error("MENYA request failed:", err.message);
+
   if (res.headersSent) return;
-  res.status(500).json({ error: "An unexpected server error occurred. Please try again." });
+
+  res.status(500).json({
+    error: "An unexpected server error occurred. Please try again."
+  });
 });
 
 let httpServer = null;
@@ -517,10 +755,17 @@ async function startWeb({ migrate = true } = {}) {
 
   config.validateRuntime();
 
-  if (migrate) await db.migrate.latest();
+  if (migrate) {
+    await db.migrate.latest();
+  }
 
-  if (Boolean(process.env.ADMIN_EMAIL) !== Boolean(process.env.ADMIN_PASSWORD)) {
-    throw new Error("Set both ADMIN_EMAIL and ADMIN_PASSWORD to provision the administrator.");
+  if (
+    Boolean(process.env.ADMIN_EMAIL) !==
+    Boolean(process.env.ADMIN_PASSWORD)
+  ) {
+    throw new Error(
+      "Set both ADMIN_EMAIL and ADMIN_PASSWORD to provision the administrator."
+    );
   }
 
   if (process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
@@ -528,16 +773,25 @@ async function startWeb({ migrate = true } = {}) {
 
     if (
       Joi.string().email().max(190).validate(email).error ||
-      !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{14,100}$/.test(process.env.ADMIN_PASSWORD)
+      !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{14,100}$/.test(
+        process.env.ADMIN_PASSWORD
+      )
     ) {
-      throw new Error("ADMIN_EMAIL must be valid and ADMIN_PASSWORD must be 14+ characters with upper/lowercase letters, a number, and a symbol.");
+      throw new Error(
+        "ADMIN_EMAIL must be valid and ADMIN_PASSWORD must be 14+ characters with upper/lowercase letters, a number, and a symbol."
+      );
     }
 
     await db.transaction(async trx => {
-      const existingAdmin = await trx("users").where({ email }).first();
+      const existingAdmin = await trx("users")
+        .where({ email })
+        .first();
 
       const passwordHash = existingAdmin &&
-        await bcrypt.compare(process.env.ADMIN_PASSWORD, existingAdmin.password_hash)
+        await bcrypt.compare(
+          process.env.ADMIN_PASSWORD,
+          existingAdmin.password_hash
+        )
         ? existingAdmin.password_hash
         : await bcrypt.hash(process.env.ADMIN_PASSWORD, 12);
 
@@ -548,13 +802,27 @@ async function startWeb({ migrate = true } = {}) {
             role: "admin",
             password_hash: passwordHash
           });
+
+        // Ensure the administrator has a subscription record.
+        const adminSubscription = await trx("subscriptions")
+          .where({ user_id: existingAdmin.id })
+          .first();
+
+        if (!adminSubscription) {
+          await trx("subscriptions").insert({
+            user_id: existingAdmin.id,
+            status: "inactive"
+          });
+        }
       } else {
-        const [admin] = await trx("users").insert({
-          email,
-          password_hash: passwordHash,
-          phone: process.env.ADMIN_PHONE || null,
-          role: "admin"
-        }).returning(["id"]);
+        const [admin] = await trx("users")
+          .insert({
+            email,
+            password_hash: passwordHash,
+            phone: process.env.ADMIN_PHONE || null,
+            role: "admin"
+          })
+          .returning(["id"]);
 
         await trx("subscriptions").insert({
           user_id: admin.id,
@@ -567,11 +835,17 @@ async function startWeb({ migrate = true } = {}) {
   }
 
   httpServer = await new Promise((resolve, reject) => {
-    const server = app.listen(config.port, "0.0.0.0", () => resolve(server));
+    const server = app.listen(
+      config.port,
+      "0.0.0.0",
+      () => resolve(server)
+    );
+
     server.once("error", reject);
   });
 
   console.log(`MENYA web server listening on ${config.port}`);
+
   return httpServer;
 }
 
@@ -587,20 +861,28 @@ async function stopWeb() {
 }
 
 if (require.main === module) {
-  startWeb().then(() => {
-    const shutdown = async signal => {
-      console.log(`MENYA web received ${signal}.`);
-      await stopWeb();
-      await db.destroy();
-      process.exit(0);
-    };
+  startWeb()
+    .then(() => {
+      const shutdown = async signal => {
+        console.log(`MENYA web received ${signal}.`);
 
-    process.once("SIGTERM", () => shutdown("SIGTERM"));
-    process.once("SIGINT", () => shutdown("SIGINT"));
-  }).catch(err => {
-    console.error("MENYA web startup failed:", err);
-    process.exit(1);
-  });
+        await stopWeb();
+        await db.destroy();
+
+        process.exit(0);
+      };
+
+      process.once("SIGTERM", () => shutdown("SIGTERM"));
+      process.once("SIGINT", () => shutdown("SIGINT"));
+    })
+    .catch(err => {
+      console.error("MENYA web startup failed:", err);
+      process.exit(1);
+    });
 }
 
-module.exports = { app, startWeb, stopWeb };
+module.exports = {
+  app,
+  startWeb,
+  stopWeb
+};
