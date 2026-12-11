@@ -3,13 +3,15 @@ let paymentTimer = null;
 let connectionTimer = null;
 
 const notice = document.getElementById("notice");
+const connectionNotice = document.getElementById("connectionNotice");
 const paymentStatus = document.getElementById("paymentStatus");
 const disconnectButton = document.getElementById("disconnect");
 const paymentForm = document.getElementById("pay");
 const paymentSection = document.getElementById("paymentSection");
 
 function msg(value) {
-  notice.textContent = value;
+  const target = token && connectionNotice ? connectionNotice : notice;
+  target.textContent = value;
 }
 
 function stopPaymentPolling() {
@@ -39,17 +41,10 @@ function clearSession() {
     "Sign in to view status activity.";
   document.getElementById("accountInfo").textContent = "";
 
-  if (disconnectButton) {
-    disconnectButton.classList.add("hidden");
-  }
-
-  if (paymentSection) {
-    paymentSection.classList.remove("hidden");
-  }
-
-  if (paymentStatus) {
-    paymentStatus.textContent = "";
-  }
+  if (connectionNotice) connectionNotice.textContent = "";
+  if (disconnectButton) disconnectButton.classList.add("hidden");
+  if (paymentSection) paymentSection.classList.remove("hidden");
+  if (paymentStatus) paymentStatus.textContent = "";
 
   showAccount();
 }
@@ -101,7 +96,7 @@ function showAccount() {
     return;
   }
 
-  // Wait for /api/me before displaying either role-specific dashboard.
+  // Wait for /api/me to identify the role before displaying a dashboard.
   account.classList.add("hidden");
   admin.classList.add("hidden");
   refresh();
@@ -133,16 +128,9 @@ async function refresh() {
         `Subscription: ${data.subscription?.status || "inactive"} | Expires: ${data.subscription?.expiresAt || "—"} | WhatsApp: ${data.whatsapp?.status || "not connected"}`;
     }
 
+    // Admins see their user/account controls and the admin panel.
     document.getElementById("account").classList.remove("hidden");
     document.getElementById("admin").classList.toggle("hidden", !isAdmin);
-
-    if (disconnectButton) {
-      const connected = ["connected", "connecting", "reconnecting"].includes(
-        data.whatsapp?.status
-      );
-
-      disconnectButton.classList.toggle("hidden", !connected);
-    }
 
     const statuses = await api("/api/statuses");
 
@@ -155,8 +143,33 @@ async function refresh() {
 
     if (isAdmin) {
       await loadAdmin();
-    } else {
-      await recoverConnection();
+    }
+
+    const request = await recoverConnection();
+
+    if (disconnectButton) {
+      const connected = [
+        "connected",
+        "connecting",
+        "reconnecting",
+        "disconnect_requested"
+      ].includes(data.whatsapp?.status);
+
+      const requestInProgress = [
+        "queued",
+        "connecting",
+        "awaiting_scan",
+        "awaiting_pairing",
+        "disconnect_requested"
+      ].includes(request?.status);
+
+      disconnectButton.classList.toggle(
+        "hidden",
+        !connected && !requestInProgress
+      );
+    }
+
+    if (!isAdmin) {
       await refreshPayment();
     }
   } catch (error) {
@@ -172,8 +185,25 @@ async function loadAdmin() {
       api("/api/admin/payments")
     ]);
 
+    let workerStatus = "Unavailable";
+
+    try {
+      const response = await fetch("/health", { cache: "no-store" });
+      const health = await response.json().catch(() => ({}));
+
+      workerStatus =
+        response.ok &&
+        health.ok &&
+        health.worker?.running &&
+        health.worker?.healthy
+          ? "Running and healthy"
+          : "Not healthy";
+    } catch {
+      workerStatus = "Unavailable";
+    }
+
     document.getElementById("adminStats").textContent =
-      `Users: ${overview.users} | Active subscriptions: ${overview.activeSubscriptions} | Paid: KSh ${overview.paidKes} | Pending payments: ${overview.pendingPayments} | Connected WhatsApp: ${overview.connectedAccounts}`;
+      `Bot worker: ${workerStatus} | Users: ${overview.users} | Active subscriptions: ${overview.activeSubscriptions} | Paid: KSh ${overview.paidKes} | Pending payments: ${overview.pendingPayments} | Connected WhatsApp: ${overview.connectedAccounts}`;
 
     const userHost = document.getElementById("adminUsers");
     userHost.replaceChildren();
@@ -360,19 +390,29 @@ document.getElementById("connect").onsubmit = async event => {
   event.preventDefault();
 
   const button = event.submitter;
-  if (button) button.disabled = true;
+  const originalLabel = button?.textContent;
+
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Starting…";
+  }
+
+  msg("Requesting WhatsApp pairing code…");
 
   try {
     const data = await api("/api/connect", {
       phone: new FormData(event.target).get("phone")
     });
 
-    msg(data.message);
+    msg(data.message || "Request queued. Waiting for pairing details.");
     watchConnection(data.requestId);
   } catch (error) {
     msg(error.message);
   } finally {
-    if (button) button.disabled = false;
+    if (button) {
+      button.disabled = false;
+      button.textContent = originalLabel || "Start connection";
+    }
   }
 };
 
@@ -462,7 +502,8 @@ async function recoverConnection() {
     }
 
     return data.request;
-  } catch (_) {
+  } catch (error) {
+    if (token) msg(error.message);
     return null;
   }
 }
