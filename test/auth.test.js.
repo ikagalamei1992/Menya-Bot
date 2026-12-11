@@ -1,0 +1,122 @@
+
+process.env.JWT_SECRET = "menya-test-secret-key-123456789012";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const jwt = require("jsonwebtoken");
+
+const { sign, requireAuth } = require("../src/web/auth");
+
+test("sign creates a valid MENYA authentication token", () => {
+  const token = sign({
+    id: 1,
+    email: "test@example.com",
+    role: "customer"
+  });
+
+  const decoded = jwt.verify(
+    token,
+    process.env.JWT_SECRET,
+    {
+      issuer: "MENYA",
+      audience: "MENYA-dashboard"
+    }
+  );
+
+  assert.equal(decoded.sub, 1);
+  assert.equal(decoded.email, "test@example.com");
+  assert.equal(decoded.role, "customer");
+});
+
+test("requireAuth accepts a valid Bearer token", () => {
+  const token = sign({
+    id: 1,
+    email: "test@example.com",
+    role: "customer"
+  });
+
+  const req = {
+    headers: {
+      authorization: `Bearer ${token}`
+    }
+  };
+
+  const res = {
+    statusCode: null,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(data) {
+      this.body = data;
+      return this;
+    }
+  };
+
+  let nextCalled = false;
+
+  requireAuth(req, res, () => {
+    nextCalled = true;
+  });
+
+  assert.equal(nextCalled, true);
+  assert.equal(req.user.email, "test@example.com");
+});
+
+test("requireAuth rejects a missing token", () => {
+  const req = { headers: {} };
+
+  const res = {
+    statusCode: null,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(data) {
+      this.body = data;
+      return this;
+    }
+  };
+
+  let nextCalled = false;
+
+  requireAuth(req, res, () => {
+    nextCalled = true;
+  });
+
+  assert.equal(nextCalled, false);
+  assert.equal(res.statusCode, 401);
+  assert.equal(res.body.error, "Please sign in again.");
+});
+
+test("requireAuth rejects an invalid token", () => {
+  const req = {
+    headers: {
+      authorization: "Bearer invalid-token"
+    }
+  };
+
+  const res = {
+    statusCode: null,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(data) {
+      this.body = data;
+      return this;
+    }
+  };
+
+  let nextCalled = false;
+
+  requireAuth(req, res, () => {
+    nextCalled = true;
+  });
+
+  assert.equal(nextCalled, false);
+  assert.equal(res.statusCode, 401);
+});
