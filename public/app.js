@@ -1,4 +1,3 @@
-
 let token = localStorage.getItem("menya_token");
 let paymentTimer = null;
 let connectionTimer = null;
@@ -7,6 +6,7 @@ const notice = document.getElementById("notice");
 const paymentStatus = document.getElementById("paymentStatus");
 const disconnectButton = document.getElementById("disconnect");
 const paymentForm = document.getElementById("pay");
+const paymentSection = document.getElementById("paymentSection");
 
 function msg(value) {
   notice.textContent = value;
@@ -30,13 +30,21 @@ function clearSession() {
   localStorage.removeItem("menya_token");
 
   document.getElementById("admin").classList.add("hidden");
+  document.getElementById("adminStats").textContent = "";
+  document.getElementById("adminUsers").replaceChildren();
+  document.getElementById("adminPayments").textContent = "";
+  document.getElementById("account").classList.add("hidden");
   document.getElementById("connection").replaceChildren();
   document.getElementById("statuses").textContent =
     "Sign in to view status activity.";
   document.getElementById("accountInfo").textContent = "";
 
-  if (paymentForm) {
-    paymentForm.closest(".card")?.classList.remove("hidden");
+  if (disconnectButton) {
+    disconnectButton.classList.add("hidden");
+  }
+
+  if (paymentSection) {
+    paymentSection.classList.remove("hidden");
   }
 
   if (paymentStatus) {
@@ -72,19 +80,30 @@ async function api(url, body) {
 }
 
 function showAccount() {
-  document.getElementById("account").classList.toggle("hidden", !token);
-  document.getElementById("register").closest(".card").classList.toggle("hidden", !!token);
+  const account = document.getElementById("account");
+  const admin = document.getElementById("admin");
+  const loginCard = document.getElementById("register").closest(".card");
+
+  loginCard.classList.toggle("hidden", !!token);
 
   if (!token) {
-    document.getElementById("admin").classList.add("hidden");
+    account.classList.add("hidden");
+    admin.classList.add("hidden");
 
     if (disconnectButton) {
       disconnectButton.classList.add("hidden");
     }
 
+    if (paymentSection) {
+      paymentSection.classList.remove("hidden");
+    }
+
     return;
   }
 
+  // Wait for /api/me before displaying either role-specific dashboard.
+  account.classList.add("hidden");
+  admin.classList.add("hidden");
   refresh();
 }
 
@@ -93,10 +112,10 @@ async function refresh() {
 
   try {
     const data = await api("/api/me");
-    const isAdmin = data.role === "admin" || data.subscription?.free === true;
+    const isAdmin = data.role === "admin";
 
-    if (paymentForm) {
-      paymentForm.closest(".card")?.classList.toggle("hidden", isAdmin);
+    if (paymentSection) {
+      paymentSection.classList.toggle("hidden", isAdmin);
     }
 
     if (isAdmin) {
@@ -114,6 +133,7 @@ async function refresh() {
         `Subscription: ${data.subscription?.status || "inactive"} | Expires: ${data.subscription?.expiresAt || "—"} | WhatsApp: ${data.whatsapp?.status || "not connected"}`;
     }
 
+    document.getElementById("account").classList.toggle("hidden", isAdmin);
     document.getElementById("admin").classList.toggle("hidden", !isAdmin);
 
     if (disconnectButton) {
@@ -135,14 +155,10 @@ async function refresh() {
 
     if (isAdmin) {
       await loadAdmin();
-    }
-
-    await recoverConnection();
-
-    if (!isAdmin) {
+    } else {
+      await recoverConnection();
       await refreshPayment();
     }
-
   } catch (error) {
     if (token) msg(error.message);
   }
@@ -197,7 +213,6 @@ async function loadAdmin() {
 
             msg("Disconnect request queued.");
             await loadAdmin();
-
           } catch (error) {
             msg(error.message);
             button.disabled = false;
@@ -218,9 +233,9 @@ async function loadAdmin() {
       ).join("\n") || "No payments yet.";
 
     paymentHost.style.whiteSpace = "pre-wrap";
-
   } catch (error) {
-    document.getElementById("adminStats").textContent = error.message;
+    document.getElementById("adminStats").textContent =
+      `Administrator data could not be loaded: ${error.message}`;
   }
 }
 
@@ -244,10 +259,8 @@ for (const id of ["register", "login"]) {
 
       msg(data.message || "Signed in.");
       showAccount();
-
     } catch (error) {
       msg(error.message);
-
     } finally {
       if (button) button.disabled = false;
     }
@@ -272,11 +285,9 @@ if (paymentForm) {
         data.message || "Payment request sent. Waiting for confirmation.";
 
       startPaymentPolling();
-
     } catch (error) {
       paymentStatus.textContent =
         `Payment could not be started: ${error.message}`;
-
     } finally {
       if (button) button.disabled = false;
     }
@@ -315,10 +326,8 @@ async function refreshPayment() {
     } else if (!paymentTimer) {
       startPaymentPolling();
     }
-
   } catch (error) {
     paymentStatus.textContent = error.message;
-
   } finally {
     if (button) button.disabled = false;
   }
@@ -360,10 +369,8 @@ document.getElementById("connect").onsubmit = async event => {
 
     msg(data.message);
     watchConnection(data.requestId);
-
   } catch (error) {
     msg(error.message);
-
   } finally {
     if (button) button.disabled = false;
   }
@@ -422,11 +429,9 @@ async function watchConnection(id) {
         stopConnectionPolling();
         await refresh();
       }
-
     } catch (error) {
       msg(error.message);
       stopConnectionPolling();
-
     } finally {
       checking = false;
     }
@@ -452,13 +457,11 @@ async function recoverConnection() {
     ) {
       renderConnection(data.request);
       watchConnection(data.request.id);
-
     } else {
       renderConnection(data.request);
     }
 
     return data.request;
-
   } catch (_) {
     return null;
   }
@@ -472,14 +475,10 @@ if (disconnectButton) {
       const data = await api("/api/disconnect", {});
 
       stopConnectionPolling();
-
       msg(data.message || "Disconnect request submitted.");
-
       await refresh();
-
     } catch (error) {
       msg(error.message);
-
     } finally {
       disconnectButton.disabled = false;
     }
