@@ -133,7 +133,7 @@ async function refresh() {
         `Subscription: ${data.subscription?.status || "inactive"} | Expires: ${data.subscription?.expiresAt || "—"} | WhatsApp: ${data.whatsapp?.status || "not connected"}`;
     }
 
-    document.getElementById("account").classList.toggle("hidden", isAdmin);
+    document.getElementById("account").classList.remove("hidden");
     document.getElementById("admin").classList.toggle("hidden", !isAdmin);
 
     if (disconnectButton) {
