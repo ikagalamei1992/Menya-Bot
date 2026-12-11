@@ -24,7 +24,7 @@ button{border:0;border-radius:10px;padding:13px 18px;background:var(--green);col
 button.secondary{background:#244533;color:#eafff2}
 button:disabled{opacity:.6;cursor:not-allowed}
 small,.muted{color:var(--muted)}
-#notice{white-space:pre-wrap;margin-top:14px;color:#a9ffd0}
+#notice,#connectionNotice{white-space:pre-wrap;margin-top:14px;color:#a9ffd0}
 .hidden{display:none}
 .qr{max-width:260px;width:100%;background:white;padding:10px;border-radius:12px}
 #connection{margin-top:18px}
@@ -78,6 +78,7 @@ small,.muted{color:var(--muted)}
 <section id="account" class="card hidden">
 <h2>Your account</h2>
 <p id="accountInfo" class="muted" aria-live="polite"></p>
+<div id="connectionNotice" class="muted" role="status" aria-live="polite"></div>
 
 <div class="grid">
 
